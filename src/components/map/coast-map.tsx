@@ -26,6 +26,19 @@ type BaseId = "chart" | "osm" | "satellite";
 
 const LEVELS = ["10m", "850hPa", "700hPa", "500hPa"] as const;
 
+/**
+ * Above this zoom the model grid carries no real detail, so the scalar layer
+ * is hidden rather than stretched into a misleading flat wash.
+ */
+const MAX_FIELD_ZOOM = 10.5;
+
+const HEIGHTS = {
+  compact: { pt: "Compacto", en: "Compact", className: "h-[340px]" },
+  standard: { pt: "Padrão", en: "Standard", className: "h-[520px]" },
+  tall: { pt: "Alto", en: "Tall", className: "h-[76vh]" },
+} as const;
+type HeightId = keyof typeof HEIGHTS;
+
 const BASE_LAYERS: Record<BaseId, { url: string; attribution: string; pt: string; en: string }> = {
   chart: {
     url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
@@ -112,6 +125,7 @@ export default function CoastMap({
   const frameRef = useRef<number | null>(null);
   const vectorFieldRef = useRef<GridField | null>(null);
   const scalarFieldRef = useRef<GridField | null>(null);
+  const bufferRef = useRef<HTMLCanvasElement | null>(null);
 
   const [base, setBase] = useState<BaseId>("chart");
   const [scalar, setScalar] = useState<ScalarLayer>("temperature");
@@ -120,10 +134,12 @@ export default function CoastMap({
   const [playing, setPlaying] = useState(true);
   const [ready, setReady] = useState(false);
   const [meta, setMeta] = useState<{ time: string; source: string; note?: string } | null>(null);
+  const [height, setHeight] = useState<HeightId>(compact ? "compact" : "standard");
   const [radarOn, setRadarOn] = useState(false);
   const [radar, setRadar] = useState<RadarPayload | null>(null);
   const [radarIndex, setRadarIndex] = useState(0);
   const [radarError, setRadarError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(MAP_VIEW.zoom);
   const [error, setError] = useState<string | null>(null);
 
   const alertGeoJson = useMemo(
@@ -187,6 +203,7 @@ export default function CoastMap({
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
+    map.addControl(new maplibregl.FullscreenControl(), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
     map.on("load", () => {
@@ -281,14 +298,6 @@ export default function CoastMap({
     source?.setData(alertGeoJson);
   }, [alertGeoJson, ready]);
 
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !ready) return;
-    for (const id of Object.keys(BASE_LAYERS)) {
-      map.setLayoutProperty(`base-${id}`, "visibility", id === base ? "visible" : "none");
-    }
-  }, [base, ready]);
-
   // --- canvases ------------------------------------------------------------
   const resizeCanvases = useCallback(() => {
     const map = mapRef.current;
@@ -306,6 +315,16 @@ export default function CoastMap({
     }
   }, []);
 
+  /**
+   * Scalar layers are drawn once into a small offscreen buffer in grid space
+   * and then stretched over the projected bbox. The previous version called
+   * map.unproject() for every 8-pixel cell — roughly ten thousand calls per
+   * frame — which made panning and zooming stutter.
+   *
+   * The layer is also hidden past MAX_FIELD_ZOOM: the model grid is ~15 km
+   * wide, so at street zoom the whole screen sits inside a single cell and the
+   * overlay becomes a flat wash that implies detail the model does not have.
+   */
   const drawScalar = useCallback(() => {
     const map = mapRef.current;
     const canvas = scalarCanvasRef.current;
@@ -317,20 +336,90 @@ export default function CoastMap({
     const height = map.getContainer().clientHeight;
     context.clearRect(0, 0, width, height);
     if (!field || !SCALES[field.variable]) return;
+    if (map.getZoom() > MAX_FIELD_ZOOM) return;
 
-    const step = 8;
-    for (let y = 0; y < height; y += step) {
-      for (let x = 0; x < width; x += step) {
-        const point = map.unproject([x + step / 2, y + step / 2]);
-        const sample = sampleField(field, point.lng, point.lat);
+    const scale = 10;
+    const bw = Math.max(2, field.cols * scale);
+    const bh = Math.max(2, field.rows * scale);
+
+    let buffer = bufferRef.current;
+    if (!buffer) {
+      buffer = document.createElement("canvas");
+      bufferRef.current = buffer;
+    }
+    if (buffer.width !== bw || buffer.height !== bh) {
+      buffer.width = bw;
+      buffer.height = bh;
+    }
+    const bctx = buffer.getContext("2d");
+    if (!bctx) return;
+
+    const image = bctx.createImageData(bw, bh);
+    const { west, east, south, north } = field.bbox;
+    for (let y = 0; y < bh; y += 1) {
+      const lat = north - ((north - south) * (y + 0.5)) / bh;
+      for (let x = 0; x < bw; x += 1) {
+        const lon = west + ((east - west) * (x + 0.5)) / bw;
+        const sample = sampleField(field, lon, lat);
+        const offset = (y * bw + x) * 4;
         if (!sample) continue;
-        const [r, g, b, a] = colorFor(field.variable, sample.value);
         if (field.variable === "precipitation" && sample.value < 0.05) continue;
-        context.fillStyle = `rgba(${r},${g},${b},${a})`;
-        context.fillRect(x, y, step, step);
+        const [r, g, b, a] = colorFor(field.variable, sample.value);
+        image.data[offset] = r;
+        image.data[offset + 1] = g;
+        image.data[offset + 2] = b;
+        image.data[offset + 3] = Math.round(a * 255);
       }
     }
+    bctx.putImageData(image, 0, 0);
+
+    const topLeft = map.project([west, north]);
+    const bottomRight = map.project([east, south]);
+    context.save();
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(
+      buffer,
+      topLeft.x,
+      topLeft.y,
+      bottomRight.x - topLeft.x,
+      bottomRight.y - topLeft.y,
+    );
+    context.restore();
   }, []);
+
+  // Changing the frame height resizes the canvas element, so the map and both
+  // overlay canvases have to be measured again.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const timer = setTimeout(() => {
+      map.resize();
+      resizeCanvases();
+      drawScalar();
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [height, ready, resizeCanvases, drawScalar]);
+
+  // Hiding the layer past MAX_FIELD_ZOOM has to be re-evaluated on zoom.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const onZoom = () => setZoom(map.getZoom());
+    map.on("zoomend", onZoom);
+    setZoom(map.getZoom());
+    return () => {
+      map.off("zoomend", onZoom);
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    for (const id of Object.keys(BASE_LAYERS)) {
+      map.setLayoutProperty(`base-${id}`, "visibility", id === base ? "visible" : "none");
+    }
+  }, [base, ready]);
 
   // --- data ----------------------------------------------------------------
   useEffect(() => {
@@ -538,7 +627,7 @@ export default function CoastMap({
       <div className="relative">
         <div
           ref={containerRef}
-          className={compact ? "h-[320px] w-full" : "h-[520px] w-full"}
+          className={`${HEIGHTS[height].className} w-full transition-[height] duration-200`}
           role="application"
           aria-label={lang === "pt" ? "Mapa costeiro interativo" : "Interactive coastal map"}
         />
@@ -560,6 +649,14 @@ export default function CoastMap({
           </div>
         ) : null}
 
+        {scalar !== "none" && zoom > MAX_FIELD_ZOOM ? (
+          <div className="pointer-events-none absolute bottom-2 left-2 right-2 rounded-lg bg-surface/92 px-3 py-2 text-[11px] text-muted backdrop-blur sm:right-auto sm:max-w-sm">
+            {lang === "pt"
+              ? "Camada oculta neste zoom: a grade do modelo tem cerca de 15 km, sem detalhe nesta escala. Afaste para voltar a exibi-la."
+              : "Layer hidden at this zoom: the model grid is about 15 km wide and carries no detail at this scale. Zoom out to show it again."}
+          </div>
+        ) : null}
+
         {error ? (
           <div className="absolute right-2 top-2 rounded-lg bg-status-severe px-2 py-1 text-[11px] font-semibold text-white">
             {error}
@@ -568,6 +665,28 @@ export default function CoastMap({
       </div>
 
       <div className="space-y-3 border-t border-line p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="eyebrow">{lang === "pt" ? "Tamanho" : "Size"}</span>
+          {(Object.keys(HEIGHTS) as HeightId[]).map((id) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setHeight(id)}
+              aria-pressed={height === id}
+              className={`focus-ring rounded-full border px-3 py-1 text-xs ${
+                height === id
+                  ? "border-accent bg-accent-soft text-ink"
+                  : "border-line text-muted hover:border-accent"
+              }`}
+            >
+              {HEIGHTS[id][lang]}
+            </button>
+          ))}
+          <span className="readout text-[11px] text-muted">
+            {lang === "pt" ? "zoom" : "zoom"} {zoom.toFixed(1)}
+          </span>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <span className="eyebrow">{lang === "pt" ? "Base" : "Base"}</span>
           {(Object.keys(BASE_LAYERS) as BaseId[]).map((id) => (

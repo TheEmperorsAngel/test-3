@@ -23,7 +23,7 @@ export const AREA_BBOX = {
 };
 
 /** Map default view. */
-export const MAP_VIEW = { zoom: 9.2, minZoom: 6, maxZoom: 14 };
+export const MAP_VIEW = { zoom: 9.2, minZoom: 5.5, maxZoom: 16 };
 
 /**
  * Approximate shoreline of the Bertioga arc (WSW -> ENE), used only to decide
@@ -160,14 +160,6 @@ export type FeedDef = {
 
 export const NEWS_FEEDS: FeedDef[] = [
   {
-    id: "bertioga-wp",
-    name: "Prefeitura de Bertioga",
-    kind: "wp-json",
-    url: "https://www.bertioga.sp.gov.br/wp-json/wp/v2/posts?per_page=20&_embed=1",
-    priority: 1,
-    site: "https://www.bertioga.sp.gov.br",
-  },
-  {
     id: "bertioga-rss",
     name: "Prefeitura de Bertioga (RSS)",
     kind: "rss",
@@ -203,10 +195,14 @@ export const NEWS_FEEDS: FeedDef[] = [
 
 export const EVENT_FEEDS: FeedDef[] = [
   {
-    id: "bertioga-eventos-wp",
+    // The wp-json endpoints answered 404 in production; the RSS feed is the
+    // one channel the city hall actually publishes. Events are filtered out of
+    // it by keyword rather than fetched from a dedicated calendar API, which
+    // does not exist publicly.
+    id: "bertioga-eventos-rss",
     name: "Prefeitura de Bertioga — Agenda",
-    kind: "wp-json",
-    url: "https://www.bertioga.sp.gov.br/wp-json/wp/v2/posts?per_page=20&search=evento&_embed=1",
+    kind: "rss",
+    url: "https://www.bertioga.sp.gov.br/feed/",
     priority: 1,
     site: "https://www.bertioga.sp.gov.br",
   },

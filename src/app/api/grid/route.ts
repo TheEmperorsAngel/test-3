@@ -6,6 +6,7 @@ import { freshnessFrom } from "@/lib/freshness";
 import {
   ATMOSPHERE_LEVELS,
   fetchGridSeries,
+  nowIndex,
   sliceGrid,
   type AtmosphereLevel,
   type GridVariable,
@@ -52,7 +53,9 @@ export async function GET(request: Request) {
       TTL.grid,
       () => fetchGridSeries(variable, level, TIMEZONE, 4),
     );
-    const timeIndex = Math.min(parsed.data.t, Math.max(0, value.times.length - 1));
+    // `t` is an offset in hours from now, not an absolute index into the series.
+    const start = nowIndex(value.times);
+    const timeIndex = Math.min(start + parsed.data.t, Math.max(0, value.times.length - 1));
     const field = sliceGrid(value, variable, level, timeIndex);
     return NextResponse.json(
       {
