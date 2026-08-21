@@ -55,7 +55,6 @@ async function loadFeed(id: string): Promise<FeedEntry[]> {
  */
 export async function fetchCivilDefenceNotices(): Promise<OfficialAlert[]> {
   const results = await Promise.allSettled([
-    loadFeed("bertioga-wp"),
     loadFeed("bertioga-rss"),
     loadFeed("defesacivil-sp"),
   ]);
@@ -79,8 +78,8 @@ export async function fetchCivilDefenceNotices(): Promise<OfficialAlert[]> {
   results.forEach((result, index) => {
     if (result.status !== "fulfilled") return;
     const source =
-      index === 2 ? "Defesa Civil do Estado de São Paulo" : "Prefeitura de Bertioga";
-    const local = index !== 2;
+      index === 1 ? "Defesa Civil do Estado de São Paulo" : "Prefeitura de Bertioga";
+    const local = index !== 1;
     for (const entry of result.value) entries.push({ entry, source, local });
   });
 

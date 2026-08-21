@@ -35,8 +35,8 @@ export type GridVariable =
 export const ATMOSPHERE_LEVELS = ["10m", "850hPa", "700hPa", "500hPa"] as const;
 export type AtmosphereLevel = (typeof ATMOSPHERE_LEVELS)[number];
 
-const GRID_COLS = 8;
-const GRID_ROWS = 6;
+const GRID_COLS = 12;
+const GRID_ROWS = 8;
 
 function buildCoords(marineOnly: boolean) {
   const coords: { lat: number; lon: number }[] = [];
@@ -159,6 +159,25 @@ const UNITS: Record<GridVariable, string> = {
   sst: "°C",
   current: "m/s",
 };
+
+/**
+ * Index of the hour closest to now inside the model series.
+ * The series starts at local midnight, so a raw index would label 00:00 as
+ * "now" — the map must always slice from the current hour forward.
+ */
+export function nowIndex(times: string[]): number {
+  const now = Date.now();
+  let best = 0;
+  let smallest = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < times.length; index += 1) {
+    const distance = Math.abs(new Date(times[index]).getTime() - now);
+    if (distance < smallest) {
+      smallest = distance;
+      best = index;
+    }
+  }
+  return best;
+}
 
 export function sliceGrid(
   series: GridSeries,

@@ -87,6 +87,7 @@ export async function fetchNavyWarnings(): Promise<NavyBundle> {
     sourceUrl: SOURCE_URLS.chmAvisos,
     accept: "text/html,application/xhtml+xml",
     timeoutMs: 15000,
+    browserLike: true,
     retries: 1,
   });
 
@@ -149,6 +150,7 @@ export async function fetchMeteoromarinha(
     sourceUrl: url,
     accept: "text/html,application/xhtml+xml",
     timeoutMs: 15000,
+    browserLike: true,
   });
   const text = toPlainText(html, 40000).toUpperCase();
   const match = text.match(/[ÁA]REA\s+CHARLIE[\s\S]{0,700}?(?=[ÁA]REA\s+[A-Z]{4,}|$)/);

@@ -41,7 +41,15 @@ export type FetchOptions = {
   timeoutMs?: number;
   accept?: string;
   retries?: number;
+  /**
+   * Some public Brazilian government pages reject non-browser agents with 403.
+   * Set this for those sources so the request looks like an ordinary visitor.
+   */
+  browserLike?: boolean;
 };
+
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36";
 
 async function rawFetch(url: string, opts: FetchOptions): Promise<Response> {
   const parsed = new URL(url);
@@ -57,11 +65,20 @@ async function rawFetch(url: string, opts: FetchOptions): Promise<Response> {
     return await fetch(parsed.toString(), {
       signal: controller.signal,
       redirect: "follow",
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: opts.accept ?? "application/json, text/plain, */*",
-        "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
-      },
+      headers: opts.browserLike
+        ? {
+            "User-Agent": BROWSER_UA,
+            Accept:
+              opts.accept ??
+              "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+            "Cache-Control": "no-cache",
+          }
+        : {
+            "User-Agent": USER_AGENT,
+            Accept: opts.accept ?? "application/json, text/plain, */*",
+            "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+          },
       cache: "no-store",
     });
   } finally {
